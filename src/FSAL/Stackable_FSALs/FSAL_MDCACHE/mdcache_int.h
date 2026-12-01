@@ -233,6 +233,9 @@ struct entry_export_map {
 #define MDCACHE_TRUST_SEC_LABEL FSAL_UP_INVALIDATE_SEC_LABEL
 /** The entry has been removed, but not unhashed due to state */
 static const uint32_t MDCACHE_UNREACHABLE = 0x100;
+/** Trust stored mode, owner, and group across non-setuid/setgid writes */
+#define MDCACHE_TRUST_MODE_CREDS UINT32_C(0x1000)
+#define MDCACHE_TRUST_ATTRS_ALL (MDCACHE_TRUST_ATTRS | MDCACHE_TRUST_MODE_CREDS)
 
 /**
  * @brief Represents a cached inode
@@ -774,13 +777,17 @@ static inline void mdc_fixup_md(mdcache_entry_t *entry,
 	    ~(ATTR_ACL | ATTR4_FS_LOCATIONS | ATTR4_SEC_LABEL))
 		flags |= MDCACHE_TRUST_ATTRS;
 
+	if ((entry->attrs.valid_mask & (ATTRS_CREDS | ATTR_MODE)) ==
+	    (ATTRS_CREDS | ATTR_MODE))
+		flags |= MDCACHE_TRUST_MODE_CREDS;
+
 	if (attrs->valid_mask == ATTR_RDATTR_ERR) {
 		/* The attribute fetch failed, mark the attributes and ACL as
 		 * untrusted.
 		 */
 		atomic_clear_uint32_t_bits(&entry->mde_flags,
 					   MDCACHE_TRUST_ACL |
-						   MDCACHE_TRUST_ATTRS);
+						   MDCACHE_TRUST_ATTRS_ALL);
 		return;
 	}
 
@@ -804,7 +811,7 @@ static inline void mdc_fixup_md(mdcache_entry_t *entry,
 			entry->acl_time = 0;
 	}
 
-	if (flags & MDCACHE_TRUST_ATTRS) {
+	if (flags & (MDCACHE_TRUST_ATTRS | MDCACHE_TRUST_MODE_CREDS)) {
 		if (entry->attrs.expire_time_attr > 0)
 			entry->attr_time = cur_time;
 		else
@@ -831,8 +838,11 @@ static inline bool mdcache_test_attrs_trust(mdcache_entry_t *entry,
 	if (mask & ATTR_ACL)
 		flags |= MDCACHE_TRUST_ACL;
 
-	if (mask & ~ATTR_ACL)
+	if (mask & ~(ATTR_ACL | ATTRS_CREDS | ATTR_MODE | ATTR_RDATTR_ERR |
+		     ATTR4_FS_LOCATIONS | ATTR4_SEC_LABEL))
 		flags |= MDCACHE_TRUST_ATTRS;
+	if (mask & (ATTRS_CREDS | ATTR_MODE))
+		flags |= MDCACHE_TRUST_MODE_CREDS;
 
 	if (mask & ATTR4_FS_LOCATIONS)
 		flags |= MDCACHE_TRUST_FS_LOCATIONS;

@@ -156,6 +156,7 @@ struct vfs_fsal_obj_handle *alloc_handle(int dirfd, vfs_file_handle_t *fh,
 		init_fsal_fd(&hdl->u.file.fd.fsal_fd, FSAL_FD_GLOBAL,
 			     op_ctx->fsal_export);
 		hdl->u.file.fd.fd = -1; /* no open on this yet */
+		glist_init(&hdl->u.file.open_fds);
 	} else if (hdl->obj_handle.type == SYMBOLIC_LINK) {
 		ssize_t retlink;
 		size_t len = stat->st_size;

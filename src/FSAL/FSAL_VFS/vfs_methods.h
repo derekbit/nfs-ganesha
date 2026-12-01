@@ -138,6 +138,8 @@ struct vfs_fd {
 	struct fsal_fd fsal_fd;
 	/** The kernel file descriptor. */
 	int fd;
+	/** Linkage in vfs_fsal_obj_handle u.file.open_fds under obj_lock */
+	struct glist_head fd_link;
 };
 
 struct vfs_state_fd {
@@ -174,6 +176,7 @@ struct vfs_fsal_obj_handle {
 		struct {
 			struct fsal_share share;
 			struct vfs_fd fd;
+			struct glist_head open_fds;
 		} file;
 		struct {
 			unsigned char *link_content;

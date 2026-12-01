@@ -94,7 +94,7 @@ static enum nfs_req_result nfs4_complete_read(struct nfs4_read_data *data)
 		READ4resok *resok = &data->res_READ4->READ4res_u.resok4;
 
 		if (nfs_param.core_param.getattrs_in_complete_read &&
-		    !read_arg->end_of_file) {
+		    !read_arg->eof_valid && !read_arg->end_of_file) {
 			/*
 			 * NFS requires to set the EOF flag for all reads that
 			 * reach the EOF, i.e., even the ones returning data.

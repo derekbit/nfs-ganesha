@@ -80,7 +80,8 @@ static enum nfs_req_result nfs4_complete_write(struct nfs4_write_data *data)
 	}
 
 	if (write_arg->fsal_stable)
-		data->res_WRITE4->WRITE4res_u.resok4.committed = FILE_SYNC4;
+		data->res_WRITE4->WRITE4res_u.resok4.committed =
+			write_arg->fsal_data_sync ? DATA_SYNC4 : FILE_SYNC4;
 	else
 		data->res_WRITE4->WRITE4res_u.resok4.committed = UNSTABLE4;
 
@@ -126,6 +127,9 @@ static void nfs4_write_cb(struct fsal_obj_handle *obj, fsal_status_t ret,
 	/* Fixup ERR_FSAL_SHARE_DENIED status */
 	if (ret.major == ERR_FSAL_SHARE_DENIED)
 		ret = fsalstat(ERR_FSAL_LOCKED, 0);
+
+	if (unlikely(FSAL_IS_ERROR(ret) && ret.major == ERR_FSAL_IO))
+		(void)atomic_inc_uint64_t((uint64_t *)NFS4_write_verifier);
 
 	/* Get result */
 	data->res_WRITE4->status = nfs4_Errno_status(ret);
@@ -569,6 +573,8 @@ enum nfs_req_result nfs4_op_write(struct nfs_argop4 *op, compound_data_t *data,
 	write_arg->iov = arg_WRITE4->data.iov;
 	write_arg->io_amount = 0;
 	write_arg->fsal_stable = arg_WRITE4->stable != UNSTABLE4 || force_sync;
+	write_arg->fsal_data_sync =
+		(arg_WRITE4->stable == DATA_SYNC4) && !force_sync;
 
 	write_data->res_WRITE4 = res_WRITE4;
 	write_data->owner = owner;

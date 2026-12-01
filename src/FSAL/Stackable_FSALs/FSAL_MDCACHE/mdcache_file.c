@@ -219,8 +219,9 @@ mdc_open2_by_name(mdcache_entry_t *mdc_parent, struct state_t *state,
 
 	if (openflags & FSAL_O_TRUNC) {
 		/* Invalidate the attributes since we just truncated. */
+		atomic_inc_uint32_t(&entry->attr_generation);
 		atomic_clear_uint32_t_bits(&entry->mde_flags,
-					   MDCACHE_TRUST_ATTRS);
+					   MDCACHE_TRUST_ATTRS_ALL);
 	}
 
 	if (attrs_out) {
@@ -424,8 +425,9 @@ fsal_status_t mdcache_open2(struct fsal_obj_handle *obj_hdl,
 			/* Mark the attributes as not-trusted, so we will
 			 * refresh the attributes.
 			 */
+			atomic_inc_uint32_t(&mdc_parent->attr_generation);
 			atomic_clear_uint32_t_bits(&mdc_parent->mde_flags,
-						   MDCACHE_TRUST_ATTRS);
+						   MDCACHE_TRUST_ATTRS_ALL);
 		}
 
 		LogFullDebug(COMPONENT_MDCACHE, "Open2 of object succeeded.");
@@ -527,8 +529,9 @@ fsal_status_t mdcache_reopen2(struct fsal_obj_handle *obj_hdl,
 		mdcache_kill_entry(entry);
 
 	if (truncated && !FSAL_IS_ERROR(status)) {
+		atomic_inc_uint32_t(&entry->attr_generation);
 		atomic_clear_uint32_t_bits(&entry->mde_flags,
-					   MDCACHE_TRUST_ATTRS);
+					   MDCACHE_TRUST_ATTRS_ALL);
 	}
 
 	return status;
@@ -646,11 +649,19 @@ static void mdc_write_super_cb(struct fsal_obj_handle *obj, fsal_status_t ret,
 		/*
 		 * attr_generation must be increased prior to
 		 * MDCACHE_TRUST_ATTRS to prevent a case where this flag
-		 * was queried before the generation was updated
+		 * was queried before the generation was updated.
+		 * Preserve MDCACHE_TRUST_MODE_CREDS unless S_ISUID/S_ISGID
+		 * may be stripped by the kernel on write.
 		 */
+		uint32_t clear_bits = MDCACHE_TRUST_ATTRS;
+		uint32_t mode =
+			__atomic_load_n(&entry->attrs.mode, __ATOMIC_RELAXED);
+
+		if (unlikely(mode & (S_ISUID | S_ISGID)))
+			clear_bits |= MDCACHE_TRUST_MODE_CREDS;
+
 		atomic_inc_uint32_t(&entry->attr_generation);
-		atomic_clear_uint32_t_bits(&entry->mde_flags,
-					   MDCACHE_TRUST_ATTRS);
+		atomic_clear_uint32_t_bits(&entry->mde_flags, clear_bits);
 	}
 
 	arg->cb(arg->obj_hdl, ret, obj_data, arg->cb_arg);
@@ -882,7 +893,7 @@ fsal_status_t mdcache_fallocate(struct fsal_obj_handle *obj_hdl,
 		mdcache_kill_entry(entry);
 	else
 		atomic_clear_uint32_t_bits(&entry->mde_flags,
-					   MDCACHE_TRUST_ATTRS);
+					   MDCACHE_TRUST_ATTRS_ALL);
 
 	return status;
 }
@@ -1004,7 +1015,7 @@ fsal_status_t mdcache_copy_file_range(struct fsal_obj_handle *src_hdl,
 		 */
 		atomic_inc_uint32_t(&dst_entry->attr_generation);
 		atomic_clear_uint32_t_bits(&dst_entry->mde_flags,
-					   MDCACHE_TRUST_ATTRS);
+					   MDCACHE_TRUST_ATTRS_ALL);
 	} else if (status.major == ERR_FSAL_STALE) {
 		LogWarn(COMPONENT_NFS_V4,
 			"COPY mdcache: dst entry STALE killing mdcache entry");

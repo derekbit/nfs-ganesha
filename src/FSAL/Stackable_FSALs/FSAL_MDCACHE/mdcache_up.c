@@ -72,8 +72,13 @@ static fsal_status_t mdc_up_invalidate(const struct fsal_up_vector *vec,
 		goto out;
 	}
 
-	atomic_clear_uint32_t_bits(&entry->mde_flags,
-				   flags & FSAL_UP_INVALIDATE_CACHE);
+	{
+		uint32_t clear_flags = flags & FSAL_UP_INVALIDATE_CACHE;
+
+		if (clear_flags & MDCACHE_TRUST_ATTRS)
+			clear_flags |= MDCACHE_TRUST_MODE_CREDS;
+		atomic_clear_uint32_t_bits(&entry->mde_flags, clear_flags);
+	}
 
 	if (flags & FSAL_UP_INVALIDATE_CLOSE)
 		status = fsal_close(&entry->obj_handle);
@@ -251,7 +256,7 @@ static fsal_status_t mdc_up_update(const struct fsal_up_vector *vec,
 			"Entry %p Clearing MDCACHE_TRUST_ATTRS, MDCACHE_TRUST_CONTENT, MDCACHE_DIR_POPULATED",
 			entry);
 		atomic_clear_uint32_t_bits(&entry->mde_flags,
-					   MDCACHE_TRUST_ATTRS |
+					   MDCACHE_TRUST_ATTRS_ALL |
 						   MDCACHE_TRUST_CONTENT |
 						   MDCACHE_DIR_POPULATED);
 
@@ -417,7 +422,7 @@ static fsal_status_t mdc_up_update(const struct fsal_up_vector *vec,
 		status = fsalstat(ERR_FSAL_NO_ERROR, 0);
 	} else {
 		atomic_clear_uint32_t_bits(&entry->mde_flags,
-					   MDCACHE_TRUST_ATTRS);
+					   MDCACHE_TRUST_ATTRS_ALL);
 		status = fsalstat(ERR_FSAL_INVAL, 0);
 	}
 

@@ -120,6 +120,7 @@ typedef union nfs_arg__ {
 struct COMPOUND4res_extended {
 	COMPOUND4res res_compound4;
 	int32_t res_refcnt;
+	bool slot_inline;
 };
 
 typedef union nfs_res__ {

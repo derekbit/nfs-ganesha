@@ -115,7 +115,7 @@ fsal_status_t mdcache_alloc_and_check_handle(
 		 * and invalidate the parent directory attributes.
 		 */
 		atomic_clear_uint32_t_bits(&parent->mde_flags,
-					   MDCACHE_TRUST_ATTRS);
+					   MDCACHE_TRUST_ATTRS_ALL);
 	}
 
 	if (get_readdir_mode() == FSAL_RDDIR_CHUNK_ALWAYS) {
@@ -521,7 +521,7 @@ static fsal_status_t mdcache_link(struct fsal_obj_handle *obj_hdl,
 	}
 
 	/* Invalidate attributes, so refresh will be forced */
-	atomic_clear_uint32_t_bits(&entry->mde_flags, MDCACHE_TRUST_ATTRS);
+	atomic_clear_uint32_t_bits(&entry->mde_flags, MDCACHE_TRUST_ATTRS_ALL);
 
 	if (FSAL_IS_SUCCESS(status) && !invalidate) {
 		/* Refresh destination directory attributes without
@@ -703,18 +703,20 @@ static fsal_status_t mdcache_rename(struct fsal_obj_handle *obj_hdl,
 	if (mdc_lookup_dst != NULL) {
 		/* Mark target file attributes as invalid */
 		atomic_clear_uint32_t_bits(&mdc_lookup_dst->mde_flags,
-					   MDCACHE_TRUST_ATTRS);
+					   MDCACHE_TRUST_ATTRS_ALL);
 	}
 
 	/* Mark renamed file attributes as invalid */
-	atomic_clear_uint32_t_bits(&mdc_obj->mde_flags, MDCACHE_TRUST_ATTRS);
+	atomic_clear_uint32_t_bits(&mdc_obj->mde_flags,
+				   MDCACHE_TRUST_ATTRS_ALL);
 
 	/* Mark directory attributes as invalid */
-	atomic_clear_uint32_t_bits(&mdc_olddir->mde_flags, MDCACHE_TRUST_ATTRS);
+	atomic_clear_uint32_t_bits(&mdc_olddir->mde_flags,
+				   MDCACHE_TRUST_ATTRS_ALL);
 
 	if (olddir_hdl != newdir_hdl) {
 		atomic_clear_uint32_t_bits(&mdc_newdir->mde_flags,
-					   MDCACHE_TRUST_ATTRS);
+					   MDCACHE_TRUST_ATTRS_ALL);
 	}
 
 	/* NOTE: Below we mostly don't check if the directory is not
@@ -894,8 +896,16 @@ fsal_status_t mdcache_refresh_attrs(mdcache_entry_t *entry, bool need_acl,
 		/* Bail out if ATTR_RDATTR_ERR is the only remaining
 		 * attr set
 		 */
-		if ((attrs.request_mask & ~ATTR_RDATTR_ERR) == 0)
+		if ((attrs.request_mask & ~ATTR_RDATTR_ERR) == 0) {
+			if ((entry->attrs.valid_mask &
+			     (ATTRS_CREDS | ATTR_MODE)) ==
+			    (ATTRS_CREDS | ATTR_MODE)) {
+				atomic_set_uint32_t_bits(
+					&entry->mde_flags,
+					MDCACHE_TRUST_MODE_CREDS);
+			}
 			goto out;
+		}
 	}
 
 	/* We will want all the requested attributes in the entry */
@@ -937,7 +947,7 @@ fsal_status_t mdcache_refresh_attrs(mdcache_entry_t *entry, bool need_acl,
 	if (atomic_fetch_int32_t(&entry->attr_generation) !=
 	    original_generation) {
 		atomic_clear_uint32_t_bits(&entry->mde_flags,
-					   MDCACHE_TRUST_ATTRS);
+					   MDCACHE_TRUST_ATTRS_ALL);
 	}
 
 	/* If the ACL is preserved and not refreshed,
@@ -1097,6 +1107,9 @@ static fsal_status_t mdcache_setattr2(struct fsal_obj_handle *obj_hdl,
 		goto out;
 	}
 
+	atomic_inc_uint32_t(&entry->attr_generation);
+	atomic_clear_uint32_t_bits(&entry->mde_flags, MDCACHE_TRUST_ATTRS_ALL);
+
 	if (op_ctx->export_perms.expire_time_attr == 0) {
 		/* Attribute caching is disabled. No need to refresh the
 		 * attributes */
@@ -1117,7 +1130,7 @@ static fsal_status_t mdcache_setattr2(struct fsal_obj_handle *obj_hdl,
 	if (FSAL_IS_ERROR(status2)) {
 		/* Assume that the cache is bogus now */
 		atomic_clear_uint32_t_bits(&entry->mde_flags,
-					   MDCACHE_TRUST_ATTRS |
+					   MDCACHE_TRUST_ATTRS_ALL |
 						   MDCACHE_TRUST_ACL |
 						   MDCACHE_TRUST_FS_LOCATIONS |
 						   MDCACHE_TRUST_SEC_LABEL);
@@ -1193,9 +1206,9 @@ static fsal_status_t mdcache_unlink(struct fsal_obj_handle *dir_hdl,
 
 		/* Invalidate attributes of parent and entry */
 		atomic_clear_uint32_t_bits(&parent->mde_flags,
-					   MDCACHE_TRUST_ATTRS);
+					   MDCACHE_TRUST_ATTRS_ALL);
 		atomic_clear_uint32_t_bits(&entry->mde_flags,
-					   MDCACHE_TRUST_ATTRS);
+					   MDCACHE_TRUST_ATTRS_ALL);
 
 		if (entry->obj_handle.type == DIRECTORY) {
 			PTHREAD_RWLOCK_wrlock(&entry->content_lock);
@@ -1368,7 +1381,7 @@ static nfsstat4 mdcache_layoutcommit(struct fsal_obj_handle *obj_hdl,
 
 	if (status == NFS4_OK)
 		atomic_clear_uint32_t_bits(&entry->mde_flags,
-					   MDCACHE_TRUST_ATTRS);
+					   MDCACHE_TRUST_ATTRS_ALL);
 
 	return status;
 }

@@ -877,23 +877,65 @@ uid_t ganesha_uid;
 gid_t ganesha_gid;
 int ganesha_ngroups;
 gid_t *ganesha_groups;
+static bool ganesha_root_full_caps;
 
 #if GSH_CAN_HOST_LOCAL_FS
+#ifdef LINUX
+#include <linux/capability.h>
+#include <sys/syscall.h>
+#endif
+
+static __thread bool tls_creds_switched;
+
+static inline bool fsal_creds_match_ganesha(const struct user_cred *creds)
+{
+	if (creds->caller_uid != ganesha_uid ||
+	    creds->caller_gid != ganesha_gid)
+		return false;
+
+	if (ganesha_root_full_caps)
+		return true;
+
+	if (creds->caller_glen != ganesha_ngroups)
+		return false;
+
+	return ganesha_ngroups == 0 ||
+	       memcmp(creds->caller_garray, ganesha_groups,
+		      (size_t)ganesha_ngroups * sizeof(gid_t)) == 0;
+}
+
 void fsal_set_credentials(const struct user_cred *creds)
 {
+	if (unlikely(tls_creds_switched)) {
+		setuser(ganesha_uid);
+		setgroup(ganesha_gid);
+		if (set_threadgroups(ganesha_ngroups, ganesha_groups) != 0)
+			LogFatal(COMPONENT_FSAL,
+				 "Could not restore Ganesha credentials");
+		tls_creds_switched = false;
+	}
+
+	if (fsal_creds_match_ganesha(creds))
+		return;
+
 	if (set_threadgroups(creds->caller_glen, creds->caller_garray) != 0)
 		LogFatal(COMPONENT_FSAL, "set_threadgroups() returned %s (%d)",
 			 strerror(errno), errno);
 	setgroup(creds->caller_gid);
 	setuser(creds->caller_uid);
+	tls_creds_switched = true;
 }
 
 void fsal_restore_ganesha_credentials(void)
 {
+	if (!tls_creds_switched)
+		return;
+
 	setuser(ganesha_uid);
 	setgroup(ganesha_gid);
 	if (set_threadgroups(ganesha_ngroups, ganesha_groups) != 0)
 		LogFatal(COMPONENT_FSAL, "Could not set Ganesha credentials");
+	tls_creds_switched = false;
 }
 #endif /* GSH_CAN_HOST_LOCAL_FS */
 
@@ -914,6 +956,26 @@ void fsal_save_ganesha_credentials(void)
 
 	ganesha_uid = getuser();
 	ganesha_gid = getgroup();
+
+#if GSH_CAN_HOST_LOCAL_FS && defined(LINUX)
+	if (ganesha_uid == 0 && ganesha_gid == 0) {
+		struct __user_cap_header_struct hdr = {
+			.version = _LINUX_CAPABILITY_VERSION_3,
+			.pid = 0,
+		};
+		struct __user_cap_data_struct data[2];
+
+		if (syscall(SYS_capget, &hdr, data) == 0) {
+			const uint32_t req_caps =
+				(1U << CAP_CHOWN) |
+				(1U << CAP_DAC_OVERRIDE) |
+				(1U << CAP_FOWNER) |
+				(1U << CAP_FSETID);
+			ganesha_root_full_caps =
+				(data[0].effective & req_caps) == req_caps;
+		}
+	}
+#endif
 
 	ganesha_ngroups = getgroups(0, NULL);
 	if (ganesha_ngroups > 0) {

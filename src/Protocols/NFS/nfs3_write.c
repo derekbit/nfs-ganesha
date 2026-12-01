@@ -78,7 +78,8 @@ static int nfs3_complete_write(struct nfs3_write_data *data)
 
 		/* How do we commit data ? */
 		if (write_arg->fsal_stable)
-			resok->committed = FILE_SYNC;
+			resok->committed =
+				write_arg->fsal_data_sync ? DATA_SYNC : FILE_SYNC;
 		else
 			resok->committed = UNSTABLE;
 
@@ -359,6 +360,8 @@ int nfs3_write(nfs_arg_t *arg, struct svc_req *req, nfs_res_t *res)
 	write_arg->io_request = arg->arg_write3.data.data_len;
 	write_arg->fsal_stable = arg->arg_write3.stable != UNSTABLE ||
 				 force_sync;
+	write_arg->fsal_data_sync =
+		(arg->arg_write3.stable == DATA_SYNC) && !force_sync;
 	write_arg->iov_count = arg->arg_write3.data.iovcnt;
 	write_arg->iov = arg->arg_write3.data.iov;
 	write_arg->io_amount = 0;

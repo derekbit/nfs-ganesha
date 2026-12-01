@@ -1618,6 +1618,8 @@ struct fsal_io_arg {
 		bool end_of_file; /**< True if end-of-file reached */
 		bool fsal_stable; /**< requested/achieved stability */
 	};
+	bool fsal_data_sync; /**< DATA_SYNC requested/achieved */
+	bool eof_valid; /**< end_of_file authoritatively set by FSAL */
 	struct state_t *state; /**< State to use for read (or NULL) */
 	uint64_t offset; /**< Offset into file to read */
 	size_t io_request; /**< requested length of I/O */

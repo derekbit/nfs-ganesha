@@ -31,6 +31,9 @@
  * File I/O methods for VFS module
  */
 
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #include "config.h"
 
 #include <assert.h>
@@ -298,6 +301,13 @@ fsal_status_t vfs_merge(struct fsal_obj_handle *orig_hdl,
 		/* This can block over an I/O operation. */
 		status = merge_share(orig_hdl, &orig->u.file.share,
 				     &dupe->u.file.share);
+
+		if (FSAL_IS_SUCCESS(status)) {
+			PTHREAD_RWLOCK_wrlock(&orig_hdl->obj_lock);
+			glist_splice_tail(&orig->u.file.open_fds,
+					  &dupe->u.file.open_fds);
+			PTHREAD_RWLOCK_unlock(&orig_hdl->obj_lock);
+		}
 	}
 
 	return status;
@@ -570,6 +580,12 @@ exit:
 			/* Success, establish the new share. */
 			update_share_counters(&myself->u.file.share,
 					      old_openflags, openflags);
+			if (my_fd->fd >= 0 && glist_null(&my_fd->fd_link)) {
+				glist_add_tail(&myself->u.file.open_fds,
+					       &my_fd->fd_link);
+			}
+		} else if (!glist_null(&my_fd->fd_link) && my_fd->fd < 0) {
+			glist_del(&my_fd->fd_link);
 		}
 
 		/* Release obj_lock. */
@@ -1025,8 +1041,13 @@ retry_attr:
 		 */
 
 		/* Take the share reservation now by updating the counters. */
-		update_share_counters_locked(*new_obj, &hdl->u.file.share,
-					     FSAL_O_CLOSED, openflags);
+		PTHREAD_RWLOCK_wrlock(&(*new_obj)->obj_lock);
+		update_share_counters(&hdl->u.file.share, FSAL_O_CLOSED,
+				      openflags);
+		if (my_fd->fd >= 0 && glist_null(&my_fd->fd_link)) {
+			glist_add_tail(&hdl->u.file.open_fds, &my_fd->fd_link);
+		}
+		PTHREAD_RWLOCK_unlock(&(*new_obj)->obj_lock);
 	}
 
 	return fsalstat(ERR_FSAL_NO_ERROR, 0);
@@ -1119,6 +1140,43 @@ fsal_status_t vfs_reopen2(struct fsal_obj_handle *obj_hdl,
  * @return FSAL status.
  */
 
+static bool vfs_try_start_any_open_fd(struct fsal_obj_handle *obj_hdl,
+				      struct fsal_fd **out_fd,
+				      bool prefer_write)
+{
+	struct vfs_fsal_obj_handle *myself =
+		container_of(obj_hdl, struct vfs_fsal_obj_handle, obj_handle);
+	struct glist_head *glist;
+	struct vfs_fd *cand_fd = NULL;
+
+	PTHREAD_RWLOCK_rdlock(&obj_hdl->obj_lock);
+	glist_for_each(glist, &myself->u.file.open_fds) {
+		struct vfs_fd *vfd = glist_entry(glist, struct vfs_fd, fd_link);
+
+		if (vfd->fd < 0 || vfd->fsal_fd.openflags == FSAL_O_CLOSED)
+			continue;
+		cand_fd = vfd;
+		if (!prefer_write || (vfd->fsal_fd.openflags & FSAL_O_WRITE))
+			break;
+	}
+	if (cand_fd != NULL)
+		atomic_inc_int32_t(&cand_fd->fsal_fd.io_work);
+	PTHREAD_RWLOCK_unlock(&obj_hdl->obj_lock);
+
+	if (cand_fd == NULL)
+		return false;
+
+	if (likely(atomic_fetch_int32_t(&cand_fd->fsal_fd.fd_work) == 0 &&
+		   cand_fd->fsal_fd.openflags != FSAL_O_CLOSED &&
+		   cand_fd->fd >= 0)) {
+		*out_fd = &cand_fd->fsal_fd;
+		return true;
+	}
+
+	(void)fsal_complete_io(obj_hdl, &cand_fd->fsal_fd);
+	return false;
+}
+
 fsal_status_t find_fd(struct fsal_fd **out_fd, struct fsal_obj_handle *obj_hdl,
 		      struct fsal_fd *tmp_fd, struct state_t *state,
 		      fsal_openflags_t openflags, bool bypass)
@@ -1131,6 +1189,10 @@ fsal_status_t find_fd(struct fsal_fd **out_fd, struct fsal_obj_handle *obj_hdl,
 	myself = container_of(obj_hdl, struct vfs_fsal_obj_handle, obj_handle);
 
 	if (obj_hdl->type == REGULAR_FILE) {
+		if (state == NULL && openflags == FSAL_O_ANY &&
+		    vfs_try_start_any_open_fd(obj_hdl, out_fd, false)) {
+			return status;
+		}
 		status = fsal_start_io(out_fd, obj_hdl,
 				       &myself->u.file.fd.fsal_fd, tmp_fd,
 				       state, openflags, false, NULL, bypass,
@@ -1291,7 +1353,21 @@ void vfs_read2(struct fsal_obj_handle *obj_hdl, bool bypass,
 
 	read_arg->io_amount = nb_read;
 
-	read_arg->end_of_file = (nb_read == 0);
+	if ((size_t)nb_read < read_arg->io_request) {
+		read_arg->end_of_file = true;
+		read_arg->eof_valid = true;
+	} else {
+		struct stat st;
+
+		if (likely(fstat(my_fd->fd, &st) == 0)) {
+			read_arg->end_of_file =
+				((uint64_t)read_arg->offset +
+				 (uint64_t)nb_read) >= (uint64_t)st.st_size;
+			read_arg->eof_valid = true;
+		} else {
+			read_arg->end_of_file = (nb_read == 0);
+		}
+	}
 
 #if 0
 	/** @todo
@@ -1398,6 +1474,49 @@ void vfs_write2(struct fsal_obj_handle *obj_hdl, bool bypass,
 		goto out2;
 	}
 
+	if (unlikely((off_t)write_arg->offset < 0)) {
+		status = posix2fsal_status(EINVAL);
+		goto out;
+	}
+
+#if defined(HAVE_PWRITEV2) && defined(RWF_SYNC)
+	{
+		static bool pwritev2_unsupported;
+
+		if (likely(!__atomic_load_n(&pwritev2_unsupported,
+					    __ATOMIC_RELAXED))) {
+			int rw_flags = 0;
+
+			if (write_arg->fsal_stable) {
+#ifdef RWF_DSYNC
+				rw_flags = write_arg->fsal_data_sync
+					? RWF_DSYNC : RWF_SYNC;
+#else
+				rw_flags = RWF_SYNC;
+				write_arg->fsal_data_sync = false;
+#endif
+			}
+			nb_written = pwritev2(my_fd->fd, write_arg->iov,
+					      write_arg->iov_count,
+					      write_arg->offset, rw_flags);
+			if (nb_written != -1) {
+				write_arg->io_amount = nb_written;
+				goto out;
+			}
+			if (errno == EOPNOTSUPP || errno == ENOSYS) {
+				__atomic_store_n(&pwritev2_unsupported, true,
+						 __ATOMIC_RELAXED);
+			} else {
+				status = posix2fsal_status(errno);
+				LogFullDebug(COMPONENT_FSAL,
+					     "pwritev2 failed returning %s",
+					     fsal_err_txt(status));
+				goto out;
+			}
+		}
+	}
+#endif
+
 	nb_written = pwritev(my_fd->fd, write_arg->iov, write_arg->iov_count,
 			     write_arg->offset);
 
@@ -1411,12 +1530,13 @@ void vfs_write2(struct fsal_obj_handle *obj_hdl, bool bypass,
 	write_arg->io_amount = nb_written;
 
 	if (write_arg->fsal_stable) {
-		retval = fsync(my_fd->fd);
+		retval = write_arg->fsal_data_sync
+			? fdatasync(my_fd->fd) : fsync(my_fd->fd);
 		if (retval == -1) {
-			status2 = posix2fsal_status(errno);
+			status = posix2fsal_status(errno);
 			write_arg->fsal_stable = false;
 			LogFullDebug(COMPONENT_FSAL, "fsync returned %s",
-				     fsal_err_txt(status2));
+				     fsal_err_txt(status));
 		}
 	}
 
@@ -1676,18 +1796,18 @@ fsal_status_t vfs_commit2(struct fsal_obj_handle *obj_hdl, off_t offset,
 	/* Make sure file is open in appropriate mode.
 	 * Do not check share reservation.
 	 */
-	status = fsal_start_global_io(&out_fd, obj_hdl,
-				      &myself->u.file.fd.fsal_fd,
-				      &temp_fd.fsal_fd, FSAL_O_ANY, false,
-				      NULL);
+	if (obj_hdl->type == REGULAR_FILE &&
+	    vfs_try_start_any_open_fd(obj_hdl, &out_fd, true)) {
+		status = fsalstat(ERR_FSAL_NO_ERROR, 0);
+	} else {
+		status = fsal_start_global_io(&out_fd, obj_hdl,
+					      &myself->u.file.fd.fsal_fd,
+					      &temp_fd.fsal_fd, FSAL_O_ANY,
+					      false, NULL);
+	}
 
 	if (FSAL_IS_ERROR(status))
 		return status;
-
-	if (!vfs_set_credentials(&op_ctx->creds, obj_hdl->fsal)) {
-		status = posix2fsal_status(EPERM);
-		goto out;
-	}
 
 	my_fd = container_of(out_fd, struct vfs_fd, fsal_fd);
 
@@ -1695,10 +1815,6 @@ fsal_status_t vfs_commit2(struct fsal_obj_handle *obj_hdl, off_t offset,
 
 	if (retval == -1)
 		status = posix2fsal_status(errno);
-
-	vfs_restore_ganesha_credentials(obj_hdl->fsal);
-
-out:
 
 	status2 = fsal_complete_io(obj_hdl, out_fd);
 
@@ -2333,14 +2449,18 @@ fsal_status_t vfs_close2(struct fsal_obj_handle *obj_hdl, struct state_t *state)
 
 	myself = container_of(obj_hdl, struct vfs_fsal_obj_handle, obj_handle);
 
+	PTHREAD_RWLOCK_wrlock(&obj_hdl->obj_lock);
+	if (!glist_null(&my_fd->fd_link))
+		glist_del(&my_fd->fd_link);
 	if (state->state_type == STATE_TYPE_SHARE ||
 	    state->state_type == STATE_TYPE_NLM_SHARE ||
 	    state->state_type == STATE_TYPE_9P_FID) {
 		/* This is a share state, we must update the share counters */
-		update_share_counters_locked(obj_hdl, &myself->u.file.share,
-					     my_fd->fsal_fd.openflags,
-					     FSAL_O_CLOSED);
+		update_share_counters(&myself->u.file.share,
+				      my_fd->fsal_fd.openflags,
+				      FSAL_O_CLOSED);
 	}
+	PTHREAD_RWLOCK_unlock(&obj_hdl->obj_lock);
 
 	return close_fsal_fd(obj_hdl, &my_fd->fsal_fd, false);
 }

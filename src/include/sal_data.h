@@ -159,6 +159,8 @@ typedef struct nfs41_session_slot__ {
 	struct COMPOUND4res_extended *cached_result; /*< NFv41: pointer to
 							   cached RPC result in
 							   a session's slot */
+	struct COMPOUND4res_extended uncached_res; /*< Inline uncached stub */
+	struct nfs_resop4 uncached_ops[2]; /*< Inline ops for uncached stub */
 	struct nfs41_cached_req last_req; /*< Last request of the slot */
 } nfs41_session_slot_t;
 

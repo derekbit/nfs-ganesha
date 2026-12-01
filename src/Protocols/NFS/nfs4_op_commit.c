@@ -96,6 +96,7 @@ enum nfs_req_result nfs4_op_commit(struct nfs_argop4 *op, compound_data_t *data,
 	fsal_status = fsal_commit(data->current_obj, arg_COMMIT4->offset,
 				  arg_COMMIT4->count);
 	if (FSAL_IS_ERROR(fsal_status)) {
+		(void)atomic_inc_uint64_t((uint64_t *)NFS4_write_verifier);
 		res_COMMIT4->status = nfs4_Errno_status(fsal_status);
 		return NFS_REQ_ERROR;
 	}

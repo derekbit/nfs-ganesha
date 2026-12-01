@@ -984,25 +984,46 @@ void complete_nfs4_compound(compound_data_t *data, int status,
 		/* If the slot happened to be in use, release it. */
 		release_slot(data->slot);
 
-		/* Allocate (and zero) a new COMPOUND4res_extended */
-		data->slot->cached_result =
-			gsh_calloc(1, sizeof(*data->slot->cached_result),
-				   MEM_COMP_PROTOCOL);
+		if (likely(res_compound4->tag.utf8string_len == 0 &&
+			   atomic_fetch_int32_t(
+				   &data->slot->uncached_res.res_refcnt) == 0)) {
+			/* Use inline slot storage to eliminate 2x calloc +
+			 * 2x free on every uncached NFSv4.1 READ/WRITE.
+			 */
+			data->slot->cached_result = &data->slot->uncached_res;
+			set_slot_last_req(data);
+			data->slot->uncached_res.slot_inline = true;
+			data->slot->uncached_res.res_refcnt = 1;
+			c_res = &data->slot->uncached_res.res_compound4;
+			c_res->resarray.resarray_len = resarray_len;
+			c_res->resarray.resarray_val = data->slot->uncached_ops;
+			c_res->tag.utf8string_len = 0;
+			c_res->tag.utf8string_val = NULL;
+			memset(data->slot->uncached_ops, 0,
+			       resarray_len * sizeof(struct nfs_resop4));
+			res0 = data->slot->uncached_ops;
+		} else {
+			/* Allocate (and zero) a new COMPOUND4res_extended */
+			data->slot->cached_result = gsh_calloc(
+				1, sizeof(*data->slot->cached_result),
+				MEM_COMP_PROTOCOL);
 
-		/* record the latest request. */
-		set_slot_last_req(data);
+			/* record the latest request. */
+			set_slot_last_req(data);
 
-		/* Take initial reference to response. */
-		data->slot->cached_result->res_refcnt = 1;
+			/* Take initial reference to response. */
+			data->slot->cached_result->res_refcnt = 1;
 
-		c_res = &data->slot->cached_result->res_compound4;
+			c_res = &data->slot->cached_result->res_compound4;
 
-		c_res->resarray.resarray_len = resarray_len;
-		c_res->resarray.resarray_val =
-			gsh_calloc(resarray_len, sizeof(struct nfs_resop4),
-				   MEM_COMP_PROTOCOL);
-		copy_tag(&c_res->tag, &res_compound4->tag);
-		res0 = c_res->resarray.resarray_val;
+			c_res->resarray.resarray_len = resarray_len;
+			c_res->resarray.resarray_val =
+				gsh_calloc(resarray_len,
+					   sizeof(struct nfs_resop4),
+					   MEM_COMP_PROTOCOL);
+			copy_tag(&c_res->tag, &res_compound4->tag);
+			res0 = c_res->resarray.resarray_val;
+		}
 
 		/* Copy the sequence result. */
 		*res0 = res_compound4->resarray.resarray_val[0];
@@ -1494,11 +1515,14 @@ void release_nfs4_res_compound(struct COMPOUND4res_extended *res_compound4_ex)
 		}
 	}
 
-	gsh_free(res_compound4->resarray.resarray_val, MEM_COMP_PROTOCOL);
-	res_compound4->resarray.resarray_val = NULL;
-
 	gsh_free(res_compound4->tag.utf8string_val, MEM_COMP_PROTOCOL);
 	res_compound4->tag.utf8string_val = NULL;
+
+	if (res_compound4_ex->slot_inline)
+		return;
+
+	gsh_free(res_compound4->resarray.resarray_val, MEM_COMP_PROTOCOL);
+	res_compound4->resarray.resarray_val = NULL;
 
 	gsh_free(res_compound4_ex, MEM_COMP_PROTOCOL);
 }

@@ -1467,6 +1467,7 @@ check_symbol_exists(urcu_ref_get_unless_zero urcu/ref.h HAVE_URCU_REF_GET_UNLESS
 
 set(CMAKE_REQUIRED_DEFINITIONS -D_GNU_SOURCE)
 check_symbol_exists(copy_file_range unistd.h HAVE_COPY_FILE_RANGE)
+check_symbol_exists(pwritev2 sys/uio.h HAVE_PWRITEV2)
 unset(CMAKE_REQUIRED_DEFINITIONS)
 
 find_path(LIBCURL_INC curl/curl.h)
