@@ -412,6 +412,12 @@ enum nfs_req_result nfs4_op_sequence(struct nfs_argop4 *op,
 		/* Indicate the failed response size. */
 		data->op_resp_size = sizeof(nfsstat4);
 
+		/* We give up the slot and the session reference here, so
+		 * complete_nfs4_compound() must not store into the slot.
+		 */
+		data->slot = NULL;
+		data->sa_cachethis = false;
+
 		PTHREAD_MUTEX_unlock(&slot->slot_lock);
 
 		dec_session_ref(session);

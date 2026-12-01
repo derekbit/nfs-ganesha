@@ -2601,8 +2601,16 @@ fsal_status_t vfs_copy_file_range(struct fsal_obj_handle *src_hdl,
 
 	LogFullDebug(COMPONENT_NFS_V4, "COPY CFR(2) OK copied=%" PRIu64,
 		     bytes_copied);
-	fsync(dst_fd);
 	*copied = bytes_copied;
+	/* The destination may be an open-state fd that COMMIT also uses:
+	 * a swallowed writeback error here would let a later COMMIT on the
+	 * same file description succeed for lost data.
+	 */
+	if (fsync(dst_fd) < 0) {
+		LogWarn(COMPONENT_NFS_V4, "COPY fsync errno=%d (%s)", errno,
+			strerror(errno));
+		status = posix2fsal_status(errno);
+	}
 
 out_dst:
 	status2 = fsal_complete_io(dst_hdl, dst_out_fd);

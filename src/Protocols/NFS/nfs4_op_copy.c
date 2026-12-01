@@ -867,6 +867,11 @@ static void copy_do_work(struct copy_job *job, struct copy_work_result *result)
 			cctx->src, cctx->src_state, cctx->dst, cctx->dst_state,
 			src_off, dst_off, chunk, &chunk_copied);
 		if (FSAL_IS_ERROR(st)) {
+			/* The copy's fsync may have consumed a writeback error
+			 * that other clients' unstable data depends on.
+			 */
+			if (nfs4_write_error_resets_verifier(st.major))
+				nfs4_reset_write_verifier();
 			LogWarn(COMPONENT_NFS_V4,
 				"COPY %s FSAL ERR chunk #%" PRIu64
 				" offset=%" PRIu64

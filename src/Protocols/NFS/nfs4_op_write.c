@@ -66,6 +66,14 @@ struct nfs4_write_data {
 	/** QOS flag used while resuming the op */
 	uint32_t qos_flag;
 #endif
+	/** Client asked for (or export forces) a stable write.  Captured
+	 *  before write2 because the FSAL may clear fsal_stable.
+	 */
+	bool stable_requested;
+	/** Write verifier sampled before the I/O was issued, so that a
+	 *  rotation racing with this write is never hidden from the client.
+	 */
+	verifier4 verf;
 	/** Arguments for write call - must be last */
 	struct fsal_io_arg write_arg;
 };
@@ -73,7 +81,6 @@ struct nfs4_write_data {
 static enum nfs_req_result nfs4_complete_write(struct nfs4_write_data *data)
 {
 	struct fsal_io_arg *write_arg = &data->write_arg;
-	struct gsh_buffdesc verf_desc;
 
 	if (data->res_WRITE4->status != NFS4_OK) {
 		goto done;
@@ -87,10 +94,8 @@ static enum nfs_req_result nfs4_complete_write(struct nfs4_write_data *data)
 
 	data->res_WRITE4->WRITE4res_u.resok4.count = write_arg->io_amount;
 
-	verf_desc.addr = data->res_WRITE4->WRITE4res_u.resok4.writeverf;
-	verf_desc.len = sizeof(verifier4);
-	op_ctx->fsal_export->exp_ops.get_write_verifier(op_ctx->fsal_export,
-							&verf_desc);
+	memcpy(data->res_WRITE4->WRITE4res_u.resok4.writeverf, data->verf,
+	       sizeof(verifier4));
 
 done:
 
@@ -128,8 +133,18 @@ static void nfs4_write_cb(struct fsal_obj_handle *obj, fsal_status_t ret,
 	if (ret.major == ERR_FSAL_SHARE_DENIED)
 		ret = fsalstat(ERR_FSAL_LOCKED, 0);
 
+	/* A buffered (unstable) write never reports earlier writeback
+	 * errors, so NOSPC/DQUOT/ROFS on it only mean this write was refused
+	 * and say nothing about previously acknowledged data.  Rotating the
+	 * verifier there would make every client resend its unstable data
+	 * for as long as the volume stays full.  EIO, or any of those errors
+	 * on a stable write (whose sync stage may have consumed a writeback
+	 * error), may mean acknowledged data was lost.
+	 */
 	if (unlikely(FSAL_IS_ERROR(ret) &&
-		     nfs4_write_error_resets_verifier(ret.major)))
+		     (ret.major == ERR_FSAL_IO ||
+		      (data->stable_requested &&
+		       nfs4_write_error_resets_verifier(ret.major)))))
 		nfs4_reset_write_verifier();
 
 	/* Get result */
@@ -576,6 +591,18 @@ enum nfs_req_result nfs4_op_write(struct nfs_argop4 *op, compound_data_t *data,
 	write_arg->fsal_stable = arg_WRITE4->stable != UNSTABLE4 || force_sync;
 	write_arg->fsal_data_sync =
 		(arg_WRITE4->stable == DATA_SYNC4) && !force_sync;
+	write_data->stable_requested = write_arg->fsal_stable;
+
+	/* Sample the verifier before any data is written (see verf). */
+	{
+		struct gsh_buffdesc verf_desc = {
+			.addr = write_data->verf,
+			.len = sizeof(verifier4),
+		};
+
+		op_ctx->fsal_export->exp_ops.get_write_verifier(
+			op_ctx->fsal_export, &verf_desc);
+	}
 
 	write_data->res_WRITE4 = res_WRITE4;
 	write_data->owner = owner;

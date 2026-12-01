@@ -3018,6 +3018,7 @@ fsal_status_t fsal_complete_io(struct fsal_obj_handle *obj_hdl,
 {
 	fsal_status_t status = { ERR_FSAL_NO_ERROR, 0 };
 	bool got_mutex;
+	bool is_global;
 
 	if (fsal_fd->close_on_complete) {
 		LogFullDebug(COMPONENT_FSAL, "closing temp fd %p", fsal_fd);
@@ -3035,6 +3036,14 @@ fsal_status_t fsal_complete_io(struct fsal_obj_handle *obj_hdl,
 		     fsal_fd, atomic_fetch_int32_t(&fsal_fd->io_work) - 1,
 		     atomic_fetch_int32_t(&fsal_fd->fd_work));
 
+	/* Once io_work drops without the mutex, another thread may complete
+	 * the last I/O and a close may free a state fd (one borrowed by a
+	 * stateless operation holds no state reference), so do not touch a
+	 * non-global fsal_fd after the decrement.  A global fd is embedded in
+	 * the object handle, which the caller holds a reference on.
+	 */
+	is_global = fsal_fd->fd_type == FSAL_FD_GLOBAL;
+
 	got_mutex = PTHREAD_MUTEX_dec_int32_t_and_lock(&fsal_fd->io_work,
 						       &fsal_fd->work_mutex);
 
@@ -3044,7 +3053,8 @@ fsal_status_t fsal_complete_io(struct fsal_obj_handle *obj_hdl,
 	/* We choose to bump the fd at the completion of I/O so we don't have
 	 * to introduce new locking.
 	 */
-	bump_fd_lru(fsal_fd);
+	if (is_global)
+		bump_fd_lru(fsal_fd);
 
 	if (got_mutex)
 		PTHREAD_MUTEX_unlock(&fsal_fd->work_mutex);

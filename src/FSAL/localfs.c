@@ -2019,7 +2019,11 @@ fsal_status_t fsal_buffered_copy_fd(int src_fd, int dst_fd, uint64_t src_offset,
 
 	*copied = bytes_copied;
 	if (!FSAL_IS_ERROR(status)) {
-		fsync(dst_fd);
+		/* Do not swallow a writeback error (see vfs copy_file_range) */
+		if (fsync(dst_fd) < 0) {
+			status = posix2fsal_status(errno);
+			goto out;
+		}
 		futimens(dst_fd, NULL);
 		LogDebug(COMPONENT_NFS_V4,
 			 "COPY DONE OK: copied=%" PRIu64 " of %" PRIu64,

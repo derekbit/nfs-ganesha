@@ -149,10 +149,20 @@ static inline bool nfs4_write_error_resets_verifier(fsal_errors_t major)
 	       major == ERR_FSAL_DQUOT || major == ERR_FSAL_ROFS;
 }
 
+/**
+ * @brief Rotate the NFSv4 write verifier
+ *
+ * The verifier, read as a native uint64_t, holds the 32-bit boot epoch
+ * (get_unique_server_id()) in its low half and a rotation generation, 0 at
+ * boot, in its high half.  Rotating bumps only the high half, so a rotated
+ * verifier can never equal the verifier of a later boot (whose high half is
+ * 0), which would let a client COMMIT match after a restart and drop data
+ * it must resend.  This relies on unique_server_id fitting in 32 bits.
+ */
 static inline void nfs4_reset_write_verifier(void)
 {
-	(void)__atomic_add_fetch((nfs4_verifier_u64_t *)NFS4_write_verifier, 1,
-				 __ATOMIC_RELAXED);
+	(void)__atomic_add_fetch((nfs4_verifier_u64_t *)NFS4_write_verifier,
+				 UINT64_C(1) << 32, __ATOMIC_RELAXED);
 }
 extern writeverf3 NFS3_write_verifier; /*< NFS V3 write verifier */
 
