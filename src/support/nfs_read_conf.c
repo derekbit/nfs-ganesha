@@ -436,7 +436,7 @@ static struct config_item core_params[] = {
 	CONF_ITEM_UI32("MaxRPCRdmaCredits", 1, 4096, 64, nfs_core_param,
 		       rpc.rdma_credits),
 #endif
-	CONF_ITEM_UI32("rpc_ioq_thrdmin", 0, 1024 * 128, 0, nfs_core_param,
+	CONF_ITEM_UI32("rpc_ioq_thrdmin", 0, 1024 * 128, 2, nfs_core_param,
 		       rpc.ioq_thrd_min),
 	CONF_ITEM_UI32("RPC_Ioq_ThrdMax", 2, 1024 * 128, 200, nfs_core_param,
 		       rpc.ioq_thrd_max),

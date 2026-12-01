@@ -1793,7 +1793,7 @@ void nfs_Init_svc(void)
 
 		svc_params.ioq_thrd_min = MIN(MAX(4 * ncpu, 4), 32);
 		LogInfo(COMPONENT_DISPATCH,
-			"rpc_ioq_thrdmin not set: using %u for %u CPU(s)",
+			"rpc_ioq_thrdmin = 0: using %u for %u CPU(s)",
 			svc_params.ioq_thrd_min, ncpu);
 	}
 	svc_params.ioq_thrd_max = nfs_param.core_param.rpc.ioq_thrd_max;
