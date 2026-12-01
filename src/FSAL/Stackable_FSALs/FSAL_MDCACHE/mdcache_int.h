@@ -777,7 +777,10 @@ static inline void mdc_fixup_md(mdcache_entry_t *entry,
 	    ~(ATTR_ACL | ATTR4_FS_LOCATIONS | ATTR4_SEC_LABEL))
 		flags |= MDCACHE_TRUST_ATTRS;
 
-	if ((entry->attrs.valid_mask & (ATTRS_CREDS | ATTR_MODE)) ==
+	/* Use the mask of the attributes that were just fetched, not the one
+	 * cached in the entry, which may still describe stale mode/owner.
+	 */
+	if ((attrs->valid_mask & (ATTRS_CREDS | ATTR_MODE)) ==
 	    (ATTRS_CREDS | ATTR_MODE))
 		flags |= MDCACHE_TRUST_MODE_CREDS;
 

@@ -122,6 +122,31 @@ errout:
 }
 
 /**
+ * @brief Deep copy an inline slot result into a refcounted heap result
+ *
+ * Inline results only ever hold the SEQUENCE result and one status-only
+ * result (no tag, no dynamically allocated data).  Caller holds slot_lock.
+ */
+static struct COMPOUND4res_extended *
+clone_inline_cached_result(const struct COMPOUND4res_extended *src)
+{
+	struct COMPOUND4res_extended *dst;
+	u_int len = src->res_compound4.resarray.resarray_len;
+
+	dst = gsh_calloc(1, sizeof(*dst), MEM_COMP_PROTOCOL);
+	dst->res_refcnt = 1;
+	dst->res_compound4.status = src->res_compound4.status;
+	dst->res_compound4.resarray.resarray_len = len;
+	dst->res_compound4.resarray.resarray_val =
+		gsh_calloc(len, sizeof(struct nfs_resop4), MEM_COMP_PROTOCOL);
+	memcpy(dst->res_compound4.resarray.resarray_val,
+	       src->res_compound4.resarray.resarray_val,
+	       len * sizeof(struct nfs_resop4));
+
+	return dst;
+}
+
+/**
  * @brief the NFS4_OP_SEQUENCE operation
  *
  * @param[in]     op   nfs4_op arguments
@@ -226,14 +251,27 @@ enum nfs_req_result nfs4_op_sequence(struct nfs_argop4 *op,
 				release_nfs4_res_compound(
 					data->res->res_compound4_extended);
 
-				refcnt = atomic_inc_int32_t(
-					&slot->cached_result->res_refcnt);
+				if (slot->cached_result->slot_inline) {
+					/* Inline slot storage must never leave
+					 * slot_lock: it is reused by the next
+					 * request and freed with the session.
+					 * Replay from a private heap copy.
+					 */
+					data->res->res_compound4_extended =
+						clone_inline_cached_result(
+							slot->cached_result);
+					refcnt = 1;
+				} else {
+					refcnt = atomic_inc_int32_t(
+						&slot->cached_result
+							 ->res_refcnt);
 
-				/* Copy the reply from the cache (the reference
-				 * is already taken by SEQUENCE.
-				 */
-				data->res->res_compound4_extended =
-					data->slot->cached_result;
+					/* Copy the reply from the cache (the
+					 * reference is already taken).
+					 */
+					data->res->res_compound4_extended =
+						data->slot->cached_result;
+				}
 
 				data->cached_result_status =
 					((COMPOUND4res *)

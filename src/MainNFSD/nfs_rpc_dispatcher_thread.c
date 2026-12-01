@@ -38,6 +38,8 @@
 #include <sys/file.h> /* for having FNDELAY */
 #include <sys/select.h>
 #include <poll.h>
+#include <sched.h>
+#include <unistd.h>
 #ifdef RPC_VSOCK
 #include <sys/types.h>
 #include <sys/socket.h>
@@ -1684,6 +1686,63 @@ void nfs_Init_netconfig(void)
 }
 
 /**
+ * @brief Number of CPUs this process can actually use
+ *
+ * The affinity mask is not enough in containers: a Kubernetes CPU limit is a
+ * CFS bandwidth quota (cgroup cpu.max), not a cpuset.
+ */
+static uint32_t nfs_available_cpus(void)
+{
+	cpu_set_t set;
+	long ncpu = 0;
+	unsigned long long quota = 0, period = 0;
+	FILE *fp;
+
+	if (sched_getaffinity(0, sizeof(set), &set) == 0)
+		ncpu = CPU_COUNT(&set);
+	if (ncpu < 1)
+		ncpu = sysconf(_SC_NPROCESSORS_ONLN);
+	if (ncpu < 1)
+		ncpu = 1;
+
+	fp = fopen("/sys/fs/cgroup/cpu.max", "r");
+	if (fp != NULL) {
+		char q[32];
+
+		if (fscanf(fp, "%31s %llu", q, &period) == 2 &&
+		    strcmp(q, "max") != 0)
+			quota = strtoull(q, NULL, 10);
+		fclose(fp);
+	} else {
+		long long q1 = -1;
+
+		fp = fopen("/sys/fs/cgroup/cpu/cpu.cfs_quota_us", "r");
+		if (fp != NULL) {
+			if (fscanf(fp, "%lld", &q1) != 1)
+				q1 = -1;
+			fclose(fp);
+		}
+		fp = fopen("/sys/fs/cgroup/cpu/cpu.cfs_period_us", "r");
+		if (fp != NULL) {
+			if (fscanf(fp, "%llu", &period) != 1)
+				period = 0;
+			fclose(fp);
+		}
+		if (q1 > 0)
+			quota = q1;
+	}
+
+	if (quota > 0 && period > 0) {
+		unsigned long long limit = (quota + period - 1) / period;
+
+		if (limit < (unsigned long long)ncpu)
+			ncpu = limit > 0 ? limit : 1;
+	}
+
+	return ncpu;
+}
+
+/**
  * @brief Init the svc descriptors for the nfs daemon
  *
  * Perform all the required initialization for the RPC subsystem and event
@@ -1729,6 +1788,14 @@ void nfs_Init_svc(void)
 	svc_params.channels = N_EVENT_CHAN;
 	svc_params.idle_timeout = nfs_param.core_param.rpc.idle_timeout_s;
 	svc_params.ioq_thrd_min = nfs_param.core_param.rpc.ioq_thrd_min;
+	if (svc_params.ioq_thrd_min == 0) {
+		uint32_t ncpu = nfs_available_cpus();
+
+		svc_params.ioq_thrd_min = MIN(MAX(4 * ncpu, 4), 32);
+		LogInfo(COMPONENT_DISPATCH,
+			"rpc_ioq_thrdmin not set: using %u for %u CPU(s)",
+			svc_params.ioq_thrd_min, ncpu);
+	}
 	svc_params.ioq_thrd_max = nfs_param.core_param.rpc.ioq_thrd_max;
 	/* GSS ctx cache tuning, expiration */
 	svc_params.gss_ctx_hash_partitions =

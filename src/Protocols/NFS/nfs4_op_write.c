@@ -128,8 +128,9 @@ static void nfs4_write_cb(struct fsal_obj_handle *obj, fsal_status_t ret,
 	if (ret.major == ERR_FSAL_SHARE_DENIED)
 		ret = fsalstat(ERR_FSAL_LOCKED, 0);
 
-	if (unlikely(FSAL_IS_ERROR(ret) && ret.major == ERR_FSAL_IO))
-		(void)atomic_inc_uint64_t((uint64_t *)NFS4_write_verifier);
+	if (unlikely(FSAL_IS_ERROR(ret) &&
+		     nfs4_write_error_resets_verifier(ret.major)))
+		nfs4_reset_write_verifier();
 
 	/* Get result */
 	data->res_WRITE4->status = nfs4_Errno_status(ret);

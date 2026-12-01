@@ -129,7 +129,31 @@ bool nfs_health(void);
 extern struct timespec nfs_ServerBootTime;
 extern time_t nfs_ServerEpoch;
 
-extern verifier4 NFS4_write_verifier; /*< NFS V4 write verifier */
+extern verifier4 NFS4_write_verifier /*< NFS V4 write verifier */
+	__attribute__((aligned(sizeof(uint64_t))));
+
+typedef uint64_t __attribute__((may_alias)) nfs4_verifier_u64_t;
+
+/**
+ * @brief Whether a failed write/commit means unstable data may have been lost
+ *
+ * These are the errors that Linux reports through the page-cache writeback
+ * error (errseq) mechanism.  The error is consumed once per open file, so
+ * the client that triggered it may never see it: rotate the write verifier
+ * to force all clients to resend uncommitted data.  Pre-I/O failures
+ * (STALE, DELAY, ACCESS, LOCKED, ...) must not rotate the verifier.
+ */
+static inline bool nfs4_write_error_resets_verifier(fsal_errors_t major)
+{
+	return major == ERR_FSAL_IO || major == ERR_FSAL_NOSPC ||
+	       major == ERR_FSAL_DQUOT || major == ERR_FSAL_ROFS;
+}
+
+static inline void nfs4_reset_write_verifier(void)
+{
+	(void)__atomic_add_fetch((nfs4_verifier_u64_t *)NFS4_write_verifier, 1,
+				 __ATOMIC_RELAXED);
+}
 extern writeverf3 NFS3_write_verifier; /*< NFS V3 write verifier */
 
 extern char *nfs_config_path;

@@ -1032,11 +1032,15 @@ void complete_nfs4_compound(compound_data_t *data, int status,
 		if (resarray_len == 2) {
 			struct nfs_resop4 *res1 = res0 + 1;
 
-			/* Shallow copy response since we will override any
-			 * resok or any negative response that might have
-			 * allocated data.
+			/* Only copy the opcode and status so that no pointer
+			 * to dynamically allocated result data is shared with
+			 * the real response (the stub was zeroed above or by
+			 * gsh_calloc).
 			 */
-			*res1 = res_compound4->resarray.resarray_val[1];
+			res1->resop = res_compound4->resarray.resarray_val[1].resop;
+			res1->nfs_resop4_u.opillegal.status =
+				res_compound4->resarray.resarray_val[1]
+					.nfs_resop4_u.opillegal.status;
 
 			/* Override NFS4_OK and NFS4ERR_DENIED. We MUST override
 			 * NFS4_OK since we aren't caching a full response and

@@ -46,6 +46,7 @@
 #include "vfs_methods.h"
 #include "os/subr.h"
 #include "sal_data.h"
+#include "nfs_core.h"
 #include "../fsal_private.h"
 
 fsal_status_t vfs_open_my_fd(struct vfs_fsal_obj_handle *myself,
@@ -1353,10 +1354,14 @@ void vfs_read2(struct fsal_obj_handle *obj_hdl, bool bypass,
 
 	read_arg->io_amount = nb_read;
 
-	if ((size_t)nb_read < read_arg->io_request) {
-		read_arg->end_of_file = true;
+	read_arg->end_of_file = (nb_read == 0);
+	if (nb_read == 0) {
 		read_arg->eof_valid = true;
-	} else {
+	} else if (nfs_param.core_param.getattrs_in_complete_read) {
+		/* NFS must flag EOF even on reads that return data.  Confirm
+		 * with the size instead of assuming that a short read means
+		 * EOF, which does not hold on FUSE or network filesystems.
+		 */
 		struct stat st;
 
 		if (likely(fstat(my_fd->fd, &st) == 0)) {
@@ -1364,8 +1369,6 @@ void vfs_read2(struct fsal_obj_handle *obj_hdl, bool bypass,
 				((uint64_t)read_arg->offset +
 				 (uint64_t)nb_read) >= (uint64_t)st.st_size;
 			read_arg->eof_valid = true;
-		} else {
-			read_arg->end_of_file = (nb_read == 0);
 		}
 	}
 

@@ -897,9 +897,10 @@ fsal_status_t mdcache_refresh_attrs(mdcache_entry_t *entry, bool need_acl,
 		 * attr set
 		 */
 		if ((attrs.request_mask & ~ATTR_RDATTR_ERR) == 0) {
-			if ((entry->attrs.valid_mask &
+			if (test_mde_flags(entry, MDCACHE_TRUST_ATTRS) &&
+			    (entry->attrs.valid_mask &
 			     (ATTRS_CREDS | ATTR_MODE)) ==
-			    (ATTRS_CREDS | ATTR_MODE)) {
+				    (ATTRS_CREDS | ATTR_MODE)) {
 				atomic_set_uint32_t_bits(
 					&entry->mde_flags,
 					MDCACHE_TRUST_MODE_CREDS);

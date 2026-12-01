@@ -721,7 +721,11 @@ static size_t fs_loc_body_size(struct fsal_export *exp_hdl)
 static void global_verifier(struct fsal_export *exp_hdl,
 			    struct gsh_buffdesc *verf_desc)
 {
-	memcpy(verf_desc->addr, &NFS4_write_verifier, verf_desc->len);
+	uint64_t verf = __atomic_load_n(
+		(const nfs4_verifier_u64_t *)NFS4_write_verifier,
+		__ATOMIC_RELAXED);
+
+	memcpy(verf_desc->addr, &verf, MIN(verf_desc->len, sizeof(verf)));
 }
 
 /**

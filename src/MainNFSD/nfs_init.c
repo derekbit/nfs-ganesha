@@ -114,7 +114,8 @@ static struct _nfs_health healthstats;
 struct timespec nfs_ServerBootTime;
 time_t nfs_ServerEpoch;
 
-verifier4 NFS4_write_verifier; /* NFS V4 write verifier */
+verifier4 NFS4_write_verifier /* NFS V4 write verifier */
+	__attribute__((aligned(sizeof(uint64_t))));
 writeverf3 NFS3_write_verifier; /* NFS V3 write verifier */
 
 /* node ID used to identify an individual node in a cluster */
@@ -1127,16 +1128,6 @@ int nfsv4_init_params(void)
 
 static void nfs_Init(const nfs_start_info_t *p_start_info)
 {
-#if defined(__GLIBC__) && defined(M_MMAP_THRESHOLD)
-	/* Keep 1 MiB RPC/FSAL I/O buffers inside per-thread glibc arenas
-	 * (preserving per-CPU/CCD cache locality and avoiding mmap/munmap
-	 * minor page faults and TLB shootdowns); do_malloc_trim() reclaims
-	 * idle arena pages periodically.
-	 */
-	(void)mallopt(M_MMAP_THRESHOLD, 8 * 1024 * 1024);
-	(void)mallopt(M_TRIM_THRESHOLD, 16 * 1024 * 1024);
-#endif
-
 #ifdef USE_DBUS
 	/* DBUS init */
 	gsh_dbus_pkginit();
