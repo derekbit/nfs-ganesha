@@ -161,7 +161,7 @@ NFS_CORE_PARAM {}
 
 	RPC_Ioq_ThrdMax(uint32, range 2 to 1024*128 default 200)
 
-	rpc_ioq_thrdmin(uint32, range 2 to 1024*128 default 2)
+	rpc_ioq_thrdmin(uint32, range 0 to 1024*128, default 2; 0 = auto: clamp(4*CPUs,4,32))
 
 	RPC_GSS_Npart(uint32, range 1 to 1021, default 13)
 
