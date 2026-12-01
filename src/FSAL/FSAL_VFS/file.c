@@ -2587,10 +2587,12 @@ fsal_status_t vfs_copy_file_range(struct fsal_obj_handle *src_hdl,
 				status = fallback_st;
 				goto out_dst;
 			}
+			int err = errno;
+
+			status = posix2fsal_status(err);
 			LogWarn(COMPONENT_NFS_V4,
 				"COPY CFR(2) errno=%d (%s) %" PRIu64 " bytes",
-				errno, strerror(errno), bytes_copied);
-			status = posix2fsal_status(errno);
+				err, strerror(err), bytes_copied);
 			goto out_dst;
 		}
 		if (rc == 0)
@@ -2607,9 +2609,12 @@ fsal_status_t vfs_copy_file_range(struct fsal_obj_handle *src_hdl,
 	 * same file description succeed for lost data.
 	 */
 	if (fsync(dst_fd) < 0) {
-		LogWarn(COMPONENT_NFS_V4, "COPY fsync errno=%d (%s)", errno,
-			strerror(errno));
-		status = posix2fsal_status(errno);
+		int err = errno;
+
+		/* Convert before logging: logging may clobber errno */
+		status = posix2fsal_status(err);
+		LogWarn(COMPONENT_NFS_V4, "COPY fsync errno=%d (%s)", err,
+			strerror(err));
 	}
 
 out_dst:
